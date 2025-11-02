@@ -17,14 +17,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const fileUploadButton = document.getElementById("file-upload-button");
     const fileUploadInput = document.getElementById("file-upload");
   
-  // OpenRouter API Key and Configuration
-  // IMPORTANT: Do NOT commit a real API key to source control. Replace the value below with
-  // your key for local testing, or better, use a server-side proxy to keep the key secret.
-  const API_KEY = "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";
+  // We use a server-side proxy at /api/chat. Do NOT put API keys in client code.
 
-    // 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  // gpt
-    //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  deepseek
-  
+    
     // State variables
     let currentChatId = null;
     let isTyping = false;
@@ -317,7 +312,8 @@ document.addEventListener("DOMContentLoaded", () => {
       stopGeneration = false;
       regenerateResponseButton.style.display = "none";
       stopResponseButton.style.display = "inline-block";
-    // https://openrouter.ai/api/v1
+    // Use local proxy endpoint that posts to OpenRouter on the server side
+    const endpoint = "/api/chat";
       try {
         const endpoint = "https://openrouter.ai/api/v1/chat/completions";
         // Build a sanitized messages array for the API: strip HTML (file previews) and ensure text content exists.
@@ -373,212 +369,42 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         }
 
-        const response = await fetchWithRetries(endpoint, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${API_KEY}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify(payload)
+        // Call the server proxy which returns a non-streamed JSON response
+        // Find the last user message text
+        const lastUser = (chatHistory[chatId].messages || []).slice().reverse().find(m => m.role === 'user');
+        const lastText = lastUser && typeof lastUser.content === 'string' ? lastUser.content : '';
+        if (!lastText) {
+          throw new Error('No user message found for the request');
+        }
+
+        const proxyRes = await fetchWithRetries(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: lastText })
         });
 
-        console.log("OpenRouter response status:", response.status);
-        console.log("OpenRouter response headers:", Array.from(response.headers.entries()));
-
-        // If server returned non-ok and no body to stream, try to parse the error JSON and throw.
-        if (!response.ok && (!response.body || typeof response.body.getReader !== "function")) {
-          let errText = null;
-          try {
-            const errJson = await response.json();
-            errText = errJson.error?.message || JSON.stringify(errJson);
-          } catch (e) {
-            errText = await response.text();
-          }
-          throw new Error(`API Error ${response.status}: ${errText}`);
-        }
-
-        // Create a message container for the streaming response
-        const messageDiv = document.createElement("div");
-        messageDiv.className = "message ai";
-        const messageContent = document.createElement("div");
-        messageContent.className = "message-content";
-        messageDiv.appendChild(messageContent);
-        messagesContainer.appendChild(messageDiv);
-        messagesContainer.scrollTop = messagesContainer.scrollHeight;
-
-        // If there's no readable stream, fall back to reading full JSON response
-        if (!response.body || typeof response.body.getReader !== "function") {
-          // Non-streaming response: parse JSON and extract text
-          const json = await response.json();
-          console.log("Non-streaming response JSON:", json);
-          // Try common fields
-          let text = "";
-          if (json.choices && json.choices[0]) {
-            text = (json.choices[0].message && json.choices[0].message.content) || json.choices[0].text || "";
-          } else if (json.output && typeof json.output === "string") {
-            text = json.output;
-          } else if (json.result && typeof json.result === "string") {
-            text = json.result;
-          }
-
-          isTyping = false;
-          removeTypingIndicator();
-          stopResponseButton.style.display = "none";
-          regenerateResponseButton.style.display = "inline-block";
-
-          addFormattedMessageToUI("ai", text);
-          return text;
-        }
-        
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-
-  let buffer = "";
-        let typingBuffer = "";
-        let accumulatedText = "";
-        let isProcessingBuffer = false;
-
-        function processBuffer() {
-          if (typingBuffer.length > 0 && !stopGeneration) {
-            accumulatedText += typingBuffer[0];
-            typingBuffer = typingBuffer.slice(1);
-            messageContent.innerHTML = getStableRendering(accumulatedText);
-            messagesContainer.scrollTop = messagesContainer.scrollHeight;
-            setTimeout(processBuffer, typingSpeed);
-          } else {
-            isProcessingBuffer = false;
-          }
-        }
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-          buffer += chunk;
-
-          // First, try to split SSE-style lines
-          const lines = buffer.split("\n");
-          buffer = lines.pop();
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed) continue;
-
-            // SSE-style: lines starting with "data: "
-            if (trimmed.startsWith("data: ")) {
-              const jsonStr = trimmed.slice(6).trim();
-              if (jsonStr === "[DONE]") {
-                // stream finished marker
-                break;
-              }
-              try {
-                const obj = JSON.parse(jsonStr);
-                // OpenRouter/compatible streaming usually uses choices[0].delta or choices[0].message
-                const choice = obj.choices && obj.choices[0];
-                if (choice) {
-                  const delta = choice.delta || choice;
-                  const textFragment = (delta.content && (delta.content.text || delta.content)) || delta.text || delta;
-                  if (typeof textFragment === "string") {
-                    typingBuffer += textFragment;
-                    if (!isProcessingBuffer) {
-                      isProcessingBuffer = true;
-                      processBuffer();
-                    }
-                  }
-                }
-              } catch (e) {
-                // ignore parse
-              }
-            } else {
-              // Maybe chunk is raw JSON per line
-              try {
-                const obj = JSON.parse(trimmed);
-                const choice = obj.choices && obj.choices[0];
-                if (choice) {
-                  const textFragment = (choice.delta && (choice.delta.content && (choice.delta.content.text || choice.delta.content))) || choice.message || choice.text || "";
-                  if (typeof textFragment === "string") {
-                    typingBuffer += textFragment;
-                    if (!isProcessingBuffer) {
-                      isProcessingBuffer = true;
-                      processBuffer();
-                    }
-                  }
-                }
-              } catch (e) {
-                // not JSON — append raw text
-                typingBuffer += trimmed;
-                if (!isProcessingBuffer) {
-                  isProcessingBuffer = true;
-                  processBuffer();
-                }
-              }
-            }
-          }
-        }
-
-        // Wait until typingBuffer is fully processed
-        while (isProcessingBuffer) {
-          await new Promise((resolve) => setTimeout(resolve, typingSpeed));
+        const json = await proxyRes.json();
+        // Try to extract assistant content from common OpenRouter/OpenAI response shapes
+        let text = '';
+        if (json.choices && json.choices[0]) {
+          text = (json.choices[0].message && json.choices[0].message.content) || json.choices[0].text || '';
+        } else if (json.output && typeof json.output === 'string') {
+          text = json.output;
+        } else if (json.result && typeof json.result === 'string') {
+          text = json.result;
+        } else if (typeof json === 'string') {
+          text = json;
+        } else if (json.raw && typeof json.raw === 'string') {
+          text = json.raw;
         }
 
         isTyping = false;
         removeTypingIndicator();
-        stopResponseButton.style.display = "none";
-        regenerateResponseButton.style.display = "inline-block";
+        stopResponseButton.style.display = 'none';
+        regenerateResponseButton.style.display = 'inline-block';
 
-        // If streaming produced no content, try a fallback non-streaming request using the last user message.
-        if (!accumulatedText || accumulatedText.trim().length === 0) {
-          console.warn("Streaming produced empty result — attempting non-streaming fallback using last user message");
-          // Find the last user message text
-          const lastUser = (chatHistory[chatId].messages || []).slice().reverse().find(m => m.role === 'user');
-          const lastText = lastUser && typeof lastUser.content === 'string' ? lastUser.content : '';
-          if (lastText) {
-            try {
-              const fallbackPayload = {
-                model: payload.model,
-                messages: [{ role: 'user', content: lastText }],
-                stream: false
-              };
-              console.log('Fallback payload:', fallbackPayload);
-              const fallbackRes = await fetchWithRetries(endpoint, {
-                method: 'POST',
-                headers: {
-                  Authorization: `Bearer ${API_KEY}`,
-                  'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(fallbackPayload)
-              });
-              console.log('Fallback response status:', fallbackRes.status);
-              const fallbackJson = await fallbackRes.json();
-              console.log('Fallback JSON:', fallbackJson);
-              let text = '';
-              if (fallbackJson.choices && fallbackJson.choices[0]) {
-                text = (fallbackJson.choices[0].message && fallbackJson.choices[0].message.content) || fallbackJson.choices[0].text || '';
-              } else if (fallbackJson.output && typeof fallbackJson.output === 'string') {
-                text = fallbackJson.output;
-              } else if (fallbackJson.result && typeof fallbackJson.result === 'string') {
-                text = fallbackJson.result;
-              } else if (typeof fallbackJson === 'string') {
-                text = fallbackJson;
-              }
-
-              if (text && text.trim().length > 0) {
-                accumulatedText = text;
-                console.log('Fallback produced text, updating UI.');
-              } else {
-                console.warn('Fallback did not produce text. See fallback JSON above for details.');
-              }
-            } catch (e) {
-              console.error('Fallback request failed:', e);
-            }
-          } else {
-            console.warn('No last user text available for fallback.');
-          }
-        }
-
-        // Replace the streaming message with a fully formatted one for proper code block rendering and copy buttons.
-        messageDiv.remove();
-        addFormattedMessageToUI("ai", accumulatedText);
-        return accumulatedText;
+        addFormattedMessageToUI('ai', text || '(no text in response)');
+        return text || '';
       } catch (error) {
         isTyping = false;
         removeTypingIndicator();

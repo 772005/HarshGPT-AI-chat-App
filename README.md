@@ -84,4 +84,59 @@ Features
 - Local chat history saved in localStorage with multiple sessions
 - Export conversations to Markdown
 - Theme toggle (light/dark) and auto-resizing input
+ 
+Getting started (local)
+
+This repo includes a minimal proxy server so API keys stay on the server and are not exposed to the browser. Two server options are included in the repo (pick one):
+
+- Python/Flask (recommended if you have Python set up) — use the `app.py` handler in the project root.
+- Node/Express (alternative) — use `server.js` if you prefer Node.
+
+Flask (Python) quick start
+
+1. Create a `.env` from `.env.example` and add your OpenRouter key (do not commit `.env`):
+
+```powershell
+copy .env.example .env
+# edit .env and set OPENROUTER_API_KEY
+```
+
+2. Install Python dependencies and run:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python app.py
+```
+
+3. Open http://127.0.0.1:5000 and test sending a message.
+
+Node/Express quick start (alternative)
+
+1. Create `.env` as above.
+2. Install and run the Node server:
+
+```powershell
+npm install
+npm start
+```
+
+3. Open http://localhost:3000 and test.
+
+Deployment options
+- Render / Railway / Heroku: this repository can be deployed as a single Node service. Set the environment variable `OPENROUTER_API_KEY` in the hosting dashboard and deploy. The server serves static files and the API proxy.
+- Vercel: If you prefer serverless functions, move the `server.js` logic into a Vercel `api/chat.js` serverless function (or use the existing `api/chat.js`) and deploy the static frontend separately.
+
+Model not responding / troubleshooting
+- If the model doesn't respond (empty or 429 errors), check server logs. The proxy forwards the upstream status and body.
+- 429 Too Many Requests: provider is rate-limiting. Options:
+  - Reduce request frequency or add client-side queuing.
+  - Upgrade provider plan or request higher limits.
+  - Implement server-side retries with exponential backoff (the current simple proxy returns upstream errors directly).
+- 400 / 403: verify your model name and API key permissions.
+
+Security note
+- Never commit `.env` or API keys. Use `.env.example` to show the required variables and keep secrets in the host environment.
+
 
